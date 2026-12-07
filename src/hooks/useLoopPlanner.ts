@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { EditMode, LatLng, RouteResult, StartPoint, Waypoint } from '../types'
 import { bestInsertionIndex, clamp, haversine, samePoint, selectShapePoints, waypointCountForDistance } from '../lib/geo'
-import { fetchRouteThrough, generateLoop, hasOrsKey, isAbortError, SEED_RANGE } from '../lib/ors'
+import { fetchRouteThrough, generateLoop, hasOrsKey, isAbortError, LARGE_DEVIATION, SEED_RANGE } from '../lib/ors'
 import { reverseGeocode } from '../lib/nominatim'
 import { getCurrentPosition } from '../lib/browser'
 import * as storage from '../lib/storage'
@@ -86,15 +86,24 @@ export function useLoopPlanner() {
       setError(null)
       setLoading('Calcul de la boucle…')
       try {
-        const result = await generateLoop(s, km * 1000, sd, req.signal, (attempt, max) => {
+        const { route: result, seed: usedSeed } = await generateLoop(s, km * 1000, sd, req.signal, (attempt, max) => {
           if (attempt > 1 && req.isCurrent()) setLoading(`Ajustement de la distance… (${attempt}/${max})`)
         })
         if (!req.isCurrent()) return
         const pts = selectShapePoints(result.coords, waypointCountForDistance(km)).map(toWaypoint)
         live.current.waypoints = pts
+        if (usedSeed !== live.current.seed) {
+          live.current.seed = usedSeed
+          setSeed(usedSeed)
+        }
         setRoute(result)
         setWaypoints(pts)
         setFitRequest((n) => n + 1)
+        if (Math.abs(result.distance / (km * 1000) - 1) > LARGE_DEVIATION) {
+          setError(
+            'La boucle obtenue s’écarte fortement de la distance cible. Essayez «\u00a0Nouvelle variante\u00a0» ou déplacez légèrement le départ.',
+          )
+        }
       } catch (e) {
         if (!req.isCurrent() || isAbortError(e)) return
         setError(errorMessage(e))

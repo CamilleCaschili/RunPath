@@ -5,7 +5,7 @@ Application web mobile-first (React + Vite + TypeScript) qui génère une **bouc
 ## Fonctionnalités
 
 - **Départ** : « Ma position » (GPS), recherche d'adresse (Nominatim), ou tap sur la carte → « Partir d'ici ». Départ **favori** enregistré dans le navigateur (`localStorage`).
-- **Distance cible** : boutons rapides 2 / 3 / 4 / 5 / 6 / 10 km ou valeur libre (0,5 à 42 km). La distance demandée à OpenRouteService est recalibrée automatiquement (≤ 3 appels) pour coller à la cible.
+- **Distance cible** : boutons rapides 2 / 3 / 4 / 5 / 6 / 10 km ou valeur libre (0,5 à 42 km). La distance demandée à OpenRouteService est recalibrée automatiquement (≤ 4 appels) pour coller à la cible, et les tracés aberrants (détour de plusieurs km) sont écartés.
 - **Nouvelle variante** : autre tracé autour du même départ (`seed` différent).
 - **Mode Ajuster** : waypoints numérotés déplaçables, ajout par tap sur la carte, suppression par tap sur un point ; l'itinéraire piéton départ → waypoints → départ est recalculé automatiquement avec la distance réelle.
 - **Google Maps** : lien `maps/dir/?api=1…&travelmode=walking` limité à **8 waypoints**. Au-delà, l'app choisit 8 points *sur le tracé* qui en conservent la forme (sommets des virages, bouts des allers-retours).
@@ -16,7 +16,7 @@ Application web mobile-first (React + Vite + TypeScript) qui génère une **bouc
 
 | Brique | Service | Coût / limites |
 | --- | --- | --- |
-| Itinéraires piétons | [OpenRouteService](https://openrouteservice.org) | Clé gratuite, sans carte bancaire : 2 000 itinéraires/jour, 40/min |
+| Itinéraires piétons | [OpenRouteService](https://openrouteservice.org) (API `api.heigit.org`) | Clé gratuite, sans carte bancaire : 2 000 itinéraires/jour |
 | Recherche d'adresse | [Nominatim](https://nominatim.org) (OpenStreetMap) | Gratuit, sans clé — 1 requête/s (respecté par l'app) |
 | Fond de carte | Tuiles [OpenStreetMap](https://www.openstreetmap.org) + Leaflet | Gratuit, attribution affichée |
 | Ouverture Google Maps | [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started) | Gratuit, **aucune clé Google** |
@@ -28,7 +28,7 @@ Aucune API payante, aucune carte bancaire nécessaire.
 
 Prérequis : Node.js ≥ 20.19.
 
-1. **Obtenir une clé OpenRouteService** : créez un compte sur <https://openrouteservice.org/dev/#/signup>, puis dans le *Dashboard* → **Request a token** (type *Standard*, gratuit) et copiez la clé.
+1. **Obtenir une clé OpenRouteService** : créez un compte sur <https://account.heigit.org> (compte HeiGIT, qui gère désormais les clés ORS), générez une clé de l'offre gratuite et copiez-la.
 2. **Configurer la clé** :
    ```bash
    cp .env.example .env.local
@@ -67,7 +67,8 @@ Sur iPhone, ouvrez l'URL Vercel dans Safari → Partager → **Sur l'écran d'ac
 
 ## Bon à savoir
 
-- **La clé ORS est visible** dans le JavaScript publié (toute variable `VITE_*` l'est dans une app 100 % front-end). Utilisez uniquement une clé ORS gratuite : au pire, quelqu'un consommerait votre quota journalier, et vous pouvez la régénérer à tout moment dans le dashboard ORS.
+- **Nouvelle adresse de l'API** : depuis le 24/11/2026, OpenRouteService est servi par `api.heigit.org/openrouteservice/…`. L'ancien domaine `api.openrouteservice.org` répond « 410 Gone », ce qui apparaît dans le navigateur comme « Impossible de joindre OpenRouteService ». Les clés existantes fonctionnent sur la nouvelle adresse.
+- **La clé ORS est visible** dans le JavaScript publié (toute variable `VITE_*` l'est dans une app 100 % front-end). Utilisez uniquement une clé ORS gratuite : au pire, quelqu'un consommerait votre quota journalier, et vous pouvez la régénérer à tout moment sur account.heigit.org.
 - **Google Maps** : l'app Google Maps accepte jusqu'à 9 étapes (RunPath en envoie 8 au maximum). Dans un navigateur mobile *sans* l'app installée, Google n'affiche que 3 étapes : installez l'app Google Maps sur iPhone pour retrouver la boucle complète. Google recalcule son propre itinéraire entre les étapes : la distance peut légèrement différer.
 - **Usage raisonnable** : Nominatim et les tuiles OpenStreetMap sont des services communautaires prévus pour un usage modéré (parfait pour un usage perso). Pour un trafic important, passez à un fournisseur de tuiles/géocodage dédié.
 

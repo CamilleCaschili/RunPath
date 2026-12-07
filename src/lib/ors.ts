@@ -2,17 +2,31 @@ import type { LatLng, RouteResult } from '../types'
 import { clamp, pathLength } from './geo'
 
 /**
- * Client OpenRouteService (offre gratuite « Standard » : 2 000 itinéraires / jour,
- * 40 / minute). Profil piéton `foot-walking`, réponse GeoJSON.
+ * Client OpenRouteService (offre gratuite : 2 000 itinéraires / jour).
+ * Profil piéton `foot-walking`, réponse GeoJSON.
+ *
+ * ⚠️ Depuis le 24/11/2026, l'API est servie par api.heigit.org : l'ancien domaine
+ * api.openrouteservice.org répond « 410 Gone » (et sans en-têtes CORS).
+ * https://ask.openrouteservice.org/t/deprecating-api-openrouteservice-org-in-favour-of-api-heigit-org/7912
  */
-const ORS_DIRECTIONS_URL = 'https://api.openrouteservice.org/v2/directions/foot-walking/geojson'
+const ORS_DIRECTIONS_URL = 'https://api.heigit.org/openrouteservice/v2/directions/foot-walking/geojson'
 
-/** Points utilisés par ORS pour construire la boucle (plus = boucle plus « ronde »). */
-const ROUND_TRIP_POINTS = 5
+/**
+ * Points utilisés par ORS pour construire la boucle. Mesuré sur l'API réelle : 4 donne les
+ * boucles les plus proches de la cible ; 5 produit plus souvent des détours aberrants.
+ */
+const ROUND_TRIP_POINTS = 4
 /** Écart toléré entre distance cible et distance calculée avant nouvel essai. */
 const DISTANCE_TOLERANCE = 0.05
+/**
+ * Au-delà de ces rapports distance obtenue / cible, le tracé est aberrant (un point de la boucle
+ * tombe dans une zone inaccessible → détour de plusieurs km) : on change de graine au lieu de
+ * réduire la longueur demandée.
+ */
+const OUTLIER_HIGH = 1.8
+const OUTLIER_LOW = 0.4
 /** Nombre maximal d'appels pour approcher la distance cible (préserve le quota gratuit). */
-const MAX_ATTEMPTS = 3
+const MAX_ATTEMPTS = 4
 /** Seeds 0–90 : plage sûre pour `round_trip.seed`. */
 export const SEED_RANGE = 91
 
@@ -89,7 +103,7 @@ async function postDirections(body: object, signal?: AbortSignal): Promise<Route
     if (isAbortError(e) || signal?.aborted) throw new OrsError('aborted', 'Requête annulée.')
     throw new OrsError(
       'network',
-      "Impossible de joindre OpenRouteService. Vérifiez votre connexion (ou qu'un bloqueur de contenu ne filtre pas api.openrouteservice.org).",
+      "Impossible de joindre OpenRouteService. Vérifiez votre connexion (ou qu'un bloqueur de contenu ne filtre pas api.heigit.org).",
     )
   }
 
@@ -119,7 +133,7 @@ async function toOrsError(res: Response): Promise<OrsError> {
   if (res.status === 429 || /quota|rate limit/i.test(detail)) {
     return new OrsError(
       'quota',
-      'Limite gratuite OpenRouteService atteinte (40 requêtes/min, 2 000/jour). Patientez une minute puis réessayez.',
+      'Limite gratuite OpenRouteService atteinte (2 000 itinéraires/jour, nombre limité par minute). Patientez une minute puis réessayez.',
     )
   }
   if (res.status === 403) {
@@ -205,9 +219,17 @@ export function fetchRouteThrough(points: LatLng[], signal?: AbortSignal) {
   )
 }
 
+export interface LoopResult {
+  route: RouteResult
+  /** Graine réellement utilisée (peut différer de celle demandée si un tracé aberrant a été écarté). */
+  seed: number
+}
+
 /**
- * Génère une boucle proche de la distance cible : ORS ne respecte `length` qu'approximativement,
- * on corrige donc la longueur demandée (au plus `MAX_ATTEMPTS` appels) et on garde le meilleur résultat.
+ * Génère une boucle proche de la distance cible (au plus `MAX_ATTEMPTS` appels) :
+ * - ORS renvoie en général 10 à 20 % de moins que `length` → on corrige la longueur demandée ;
+ * - un tracé aberrant (×2 à ×10) dépend de la graine → on passe à la graine suivante.
+ * Le meilleur résultat obtenu est conservé.
  */
 export async function generateLoop(
   start: LatLng,
@@ -215,29 +237,38 @@ export async function generateLoop(
   seed: number,
   signal?: AbortSignal,
   onAttempt?: (attempt: number, max: number) => void,
-): Promise<RouteResult> {
+): Promise<LoopResult> {
   let requested = targetM
-  let best: RouteResult | null = null
+  let currentSeed = seed
+  let best: LoopResult | null = null
   let bestError = Number.POSITIVE_INFINITY
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     onAttempt?.(attempt, MAX_ATTEMPTS)
     let route: RouteResult
     try {
-      route = await fetchRoundTrip(start, requested, seed, signal)
+      route = await fetchRoundTrip(start, requested, currentSeed, signal)
     } catch (e) {
       // Si un essai de correction échoue (quota…), on garde le meilleur résultat déjà obtenu.
       if (best && !isAbortError(e)) break
       throw e
     }
-    const error = Math.abs(route.distance - targetM) / targetM
+    const ratio = route.distance / targetM
+    const error = Math.abs(ratio - 1)
     if (error < bestError) {
-      best = route
+      best = { route, seed: currentSeed }
       bestError = error
     }
     if (error <= DISTANCE_TOLERANCE || route.distance <= 0) break
-    requested = clamp(requested * clamp(targetM / route.distance, 0.5, 1.6), 300, targetM * 2)
+    if (ratio > OUTLIER_HIGH || ratio < OUTLIER_LOW) {
+      currentSeed = (currentSeed + 1) % SEED_RANGE
+    } else {
+      requested = clamp(requested / clamp(ratio, 0.6, 1.6), 300, targetM * 2)
+    }
   }
 
-  return best as RouteResult
+  return best as LoopResult
 }
+
+/** Écart relatif au-delà duquel on prévient l'utilisateur que la boucle est loin de la cible. */
+export const LARGE_DEVIATION = 0.5
