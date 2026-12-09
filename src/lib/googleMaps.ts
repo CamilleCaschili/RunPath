@@ -33,6 +33,22 @@ export function googleWaypoints(start: LatLng, waypoints: LatLng[], routeCoords:
   return reduceWaypoints(start, waypoints, GOOGLE_MAX_WAYPOINTS)
 }
 
+/**
+ * Lien de navigation piétonne vers une seule étape, depuis la position actuelle.
+ * Sur iPhone, Google Maps en mode piéton s'arrête à la première étape d'un itinéraire à
+ * plusieurs étapes (« Vous êtes arrivé », sans bouton pour continuer) : le guidage de RunPath
+ * ouvre donc les étapes une par une. Sans `origin`, `dir_action=navigate` lance directement
+ * la navigation.
+ */
+export function buildGoogleStepUrl(destination: LatLng): string {
+  const params = new URLSearchParams()
+  params.set('api', '1')
+  params.set('destination', fmt(destination))
+  params.set('travelmode', 'walking')
+  params.set('dir_action', 'navigate')
+  return `https://www.google.com/maps/dir/?${params.toString()}`
+}
+
 /** Lien d'itinéraire piéton en boucle : départ → waypoints → départ. */
 export function buildGoogleMapsUrl(start: LatLng, waypoints: LatLng[]): string {
   const params = new URLSearchParams()

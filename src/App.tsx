@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type L from 'leaflet'
 import type { EditMode } from './types'
 import { useLoopPlanner } from './hooks/useLoopPlanner'
+import { useGuide } from './hooks/useGuide'
 import { MapView, type Insets } from './components/MapView'
-import { ControlPanel, type GoogleLink } from './components/ControlPanel'
+import { ControlPanel, type GoogleLink, type GuideView } from './components/ControlPanel'
 import { EditIcon, FitIcon, MoonIcon, SunIcon } from './components/icons'
-import { buildGoogleMapsUrl, googleWaypoints } from './lib/googleMaps'
+import { buildGoogleMapsUrl, buildGoogleStepUrl, googleWaypoints } from './lib/googleMaps'
 import { copyText, isMobileLayout } from './lib/browser'
 import { downloadGpx } from './lib/gpx'
 import { formatMeters } from './lib/format'
@@ -25,6 +26,7 @@ function useIsMobile() {
 export default function App() {
   const planner = useLoopPlanner()
   const { start, waypoints, route, googlePlan, checkingGoogle, mode, loading, actions } = planner
+  const guide = useGuide(route)
 
   const [darkMap, setDarkMap] = useState(loadDarkMap)
   const [expanded, setExpanded] = useState(true)
@@ -40,11 +42,26 @@ export default function App() {
     const points = plan ? plan.points : googleWaypoints(start, waypoints, route?.coords ?? null)
     return {
       url: buildGoogleMapsUrl(start, points),
+      firstStepUrl: buildGoogleStepUrl(points[0] ?? start),
       stops: points.length,
       fidelity: plan ? plan.fidelity : null,
       checking: checkingGoogle,
+      // Guidage étape par étape : les étapes, puis le retour au départ.
+      destinations: [...points, start],
     }
   }, [start, waypoints, route, googlePlan, checkingGoogle])
+
+  const guideView = useMemo<GuideView | null>(() => {
+    const g = guide.guide
+    if (!g) return null
+    const next = g.current + 1 < g.stops.length ? g.current + 1 : null
+    return {
+      step: g.current + 1,
+      total: g.stops.length,
+      currentUrl: buildGoogleStepUrl(g.stops[g.current]),
+      nextUrl: next === null ? null : buildGoogleStepUrl(g.stops[next]),
+    }
+  }, [guide.guide])
 
   // Sur mobile, on replie le panneau dès qu'une boucle est prête pour dégager la carte.
   useEffect(() => {
@@ -86,7 +103,14 @@ export default function App() {
   const onCopyLink = async () => {
     if (!google || google.checking) return
     const ok = await copyText(google.url)
-    setToast(ok ? 'Lien Google Maps copié ✓' : 'Copie impossible : appui long sur «\u00a0Ouvrir dans Google Maps\u00a0».')
+    setToast(ok ? 'Lien Google Maps copié ✓' : 'Copie impossible : appui long sur «\u00a0Tout le trajet\u00a0».')
+  }
+
+  const onStartGuide = () => {
+    if (!google) return
+    // Les étapes du guidage remplacent les points éditables sur la carte : plus d'édition au doigt.
+    if (mode === 'manual') actions.setMode('auto')
+    guide.start(google.destinations)
   }
 
   const onDownloadGpx = () => {
@@ -107,6 +131,7 @@ export default function App() {
         waypoints={waypoints}
         route={route}
         mode={mode}
+        guide={guide.guide}
         busy={loading !== null}
         darkMap={darkMap}
         fitRequest={planner.fitRequest}
@@ -161,6 +186,10 @@ export default function App() {
         ref={panelRef}
         planner={planner}
         google={google}
+        guide={guideView}
+        onStartGuide={onStartGuide}
+        onNextStep={() => guide.guide && guide.goTo(guide.guide.current + 1)}
+        onStopGuide={guide.stop}
         expanded={expanded || !isMobile}
         onToggleExpanded={() => setExpanded((e) => !e)}
         onModeChange={onModeChange}

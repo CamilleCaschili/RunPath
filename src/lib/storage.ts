@@ -6,6 +6,7 @@ const KEYS = {
   targetKm: 'runpath:targetKm',
   darkMap: 'runpath:darkMap',
   session: 'runpath:session',
+  guide: 'runpath:guide',
 } as const
 
 function read<T>(key: string): T | null {
@@ -69,3 +70,24 @@ export function loadSession(): SavedSession | null {
   return { ...v, seed: Number.isInteger(v.seed) ? v.seed : 0 }
 }
 export const saveSession = (s: SavedSession | null) => write(KEYS.session, s)
+
+/* Guidage étape par étape en cours (survit au retour depuis Google Maps) */
+export interface SavedGuide {
+  /** Destinations successives : les étapes, puis le départ. */
+  stops: LatLng[]
+  /** Index de l'étape vers laquelle Google Maps guide en ce moment. */
+  current: number
+  startedAt: number
+}
+
+/** Au-delà, un guidage resté ouvert est oublié (sortie terminée depuis longtemps). */
+const GUIDE_TTL_MS = 8 * 3600_000
+
+export function loadGuide(): SavedGuide | null {
+  const v = read<SavedGuide>(KEYS.guide)
+  if (!v || !Array.isArray(v.stops) || v.stops.length < 2 || !v.stops.every(isLatLng)) return null
+  if (!Number.isInteger(v.current) || v.current < 0 || v.current >= v.stops.length) return null
+  if (typeof v.startedAt !== 'number' || !(Date.now() - v.startedAt < GUIDE_TTL_MS)) return null
+  return v
+}
+export const saveGuide = (g: SavedGuide | null) => write(KEYS.guide, g)

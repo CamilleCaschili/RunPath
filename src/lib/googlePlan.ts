@@ -157,58 +157,138 @@ export type RouteThrough = (points: LatLng[], signal?: AbortSignal) => Promise<L
 
 interface PlanOptions {
   max?: number
-  /** Nombre maximal d'appels de vérification (quota gratuit ORS). */
+  /** Nombre maximal d'appels pour compléter les étapes (quota gratuit ORS). */
   maxChecks?: number
+  /** Nombre maximal d'appels pour retirer les étapes superflues (0 = on n'en retire pas). */
+  pruneChecks?: number
   signal?: AbortSignal
 }
 
 const isAbort = (e: unknown, signal?: AbortSignal) =>
   signal?.aborted || (e instanceof Error && (e.name === 'AbortError' || (e as { kind?: string }).kind === 'aborted'))
 
+/** Vérification d'un ensemble d'étapes ; `null` si elle n'a pas pu être faite (quota, réseau…). */
+type Check = (set: number[]) => Promise<RouteComparison | null>
+
+const isExact = (cmp: RouteComparison) => cmp.missedLength === 0 && cmp.extraLength === 0
+
 /**
  * Cherche des étapes (≤ `max`) dont le plus court chemin reproduit la boucle `route`
  * (départ = premier et dernier point). Part des abscisses `initial` (m le long du tracé),
  * vérifie avec `routeThrough`, ajoute une étape au milieu de chaque tronçon manqué et,
  * au-delà de `max`, retire l'étape dont l'absence crée le plus court tronçon.
+ * Si la boucle est reproduite exactement, retire ensuite les étapes superflues : chacune
+ * est un arrêt pour le coureur dans Google Maps.
  * Renvoie la meilleure solution vérifiée (ou les étapes initiales si la vérification échoue).
  */
 export async function planGoogleWaypoints(
   route: LatLng[],
   initial: number[],
   routeThrough: RouteThrough,
-  { max = GOOGLE_MAX_WAYPOINTS, maxChecks = 4, signal }: PlanOptions = {},
+  { max = GOOGLE_MAX_WAYPOINTS, maxChecks = 4, pruneChecks = 3, signal }: PlanOptions = {},
 ): Promise<GooglePlan> {
   const cum = cumulativeDistances(route)
   const total = cum[cum.length - 1]
   const start = route[0]
   const at = (d: number) => pointAtDistance(route, cum, d)
 
+  const check: Check = async (set) => {
+    try {
+      return compareRoutes(route, await routeThrough([start, ...set.map(at), start], signal))
+    } catch (e) {
+      if (isAbort(e, signal)) throw e
+      return null
+    }
+  }
+
   let set = normalize(initial, total).slice(0, max)
   let best: { set: number[]; score: number; fidelity: number } | null = null
 
-  for (let check = 0; check < maxChecks; check++) {
-    let other: LatLng[]
-    try {
-      other = await routeThrough([start, ...set.map(at), start], signal)
-    } catch (e) {
-      if (isAbort(e, signal)) throw e
-      break // quota, réseau… : on garde le meilleur résultat obtenu
-    }
-    const cmp = compareRoutes(route, other)
+  for (let i = 0; i < maxChecks; i++) {
+    const cmp = await check(set)
+    if (!cmp) break // on garde le meilleur résultat obtenu
     const score = cmp.missedLength + cmp.extraLength
     const fidelity = Math.max(0, Math.min(1, 1 - cmp.missedLength / Math.max(1, cmp.total)))
     if (!best || score < best.score - 1 || (Math.abs(score - best.score) <= 1 && set.length < best.set.length)) {
       best = { set, score, fidelity }
     }
-    if (score === 0 || check === maxChecks - 1) break
+    if (score === 0 || i === maxChecks - 1) break
 
     const next = refine(set, cmp.missed, total, max)
-    if (next.length === set.length && next.every((d, i) => d === set[i])) break
+    if (next.length === set.length && next.every((d, j) => d === set[j])) break
     set = next
   }
 
-  const chosen = best?.set ?? set
-  return { points: chosen.map(at), fidelity: best ? best.fidelity : null }
+  if (!best) return { points: set.map(at), fidelity: null }
+  const chosen = best.score === 0 ? await prune(best.set, total, pruneChecks, check) : best.set
+  return { points: chosen.map(at), fidelity: best.fidelity }
+}
+
+/**
+ * Retire les étapes sans lesquelles le plus court chemin suit encore exactement la boucle.
+ *
+ * Les étapes retirées ensemble ne sont jamais voisines : chaque retrait fusionne deux tronçons
+ * qui lui sont propres, et le plus court chemin d'un tronçon ne dépend que de ses extrémités.
+ * Un seul appel juge donc plusieurs retraits à la fois ; ceux dont le tronçon fusionné manque
+ * la boucle sont annulés. Seuls des ensembles vérifiés en entier sont renvoyés.
+ */
+async function prune(verified: number[], total: number, budget: number, check: Check): Promise<number[]> {
+  let best = verified
+  let set = verified
+  let confirmed = true
+  const keep = new Set<number>()
+
+  for (let i = 0; i < budget; i++) {
+    const last = i === budget - 1
+    const candidates = last && !confirmed ? [] : removalCandidates(set, keep, total)
+    if (candidates.length === 0 && confirmed) break
+
+    const trial = set.filter((d) => !candidates.includes(d))
+    const cmp = await check(trial)
+    if (!cmp) break
+    if (isExact(cmp)) {
+      best = set = trial
+      confirmed = true
+      continue
+    }
+    if (candidates.length === 0) break // confirmation ratée : on garde le dernier ensemble vérifié
+
+    const failed = candidates.filter((d) => {
+      const j = set.indexOf(d)
+      const from = j === 0 ? 0 : set[j - 1]
+      const to = j === set.length - 1 ? total : set[j + 1]
+      return cmp.missed.some((m) => m.to > from && m.from < to)
+    })
+    if (failed.length === 0) {
+      // Écart qu'on ne sait pas attribuer (détour sans tronçon manqué) : on n'insiste pas.
+      for (const d of candidates) keep.add(d)
+      continue
+    }
+    for (const d of failed) keep.add(d)
+    if (failed.length < candidates.length) {
+      set = set.filter((d) => !candidates.includes(d) || failed.includes(d))
+      confirmed = false
+    }
+  }
+  return best
+}
+
+/** Étapes à tenter de retirer ensemble : jamais deux voisines, au moins une étape conservée. */
+function removalCandidates(set: number[], keep: Set<number>, total: number): number[] {
+  const order = set
+    .map((d, i) => ({ d, i, leg: (i === set.length - 1 ? total : set[i + 1]) - (i === 0 ? 0 : set[i - 1]) }))
+    .filter((c) => !keep.has(c.d))
+    // Les plus courts tronçons fusionnés sont les plus susceptibles d'être déjà le plus court chemin.
+    .sort((a, b) => a.leg - b.leg)
+  const taken = new Set<number>()
+  const out: number[] = []
+  for (const c of order) {
+    if (out.length >= set.length - 1) break
+    if (taken.has(c.i - 1) || taken.has(c.i + 1)) continue
+    taken.add(c.i)
+    out.push(c.d)
+  }
+  return out
 }
 
 /** Trie, borne et dédoublonne des abscisses (écart minimal entre étapes et avec le départ). */

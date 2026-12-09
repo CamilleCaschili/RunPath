@@ -68,6 +68,12 @@ export const ExternalIcon = (p: IconProps) => (
   </Icon>
 )
 
+export const NavigateIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 11 21 3l-8 18-2-8-8-2z" />
+  </Icon>
+)
+
 export const CopyIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="9" y="9" width="11" height="11" rx="2" />

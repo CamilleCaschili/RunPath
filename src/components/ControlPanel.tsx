@@ -11,11 +11,17 @@ import {
   DownloadIcon,
   ExternalIcon,
   LoopLogo,
+  NavigateIcon,
   ShuffleIcon,
 } from './icons'
 
 export interface GoogleLink {
+  /** Itinéraire complet (toutes les étapes dans un seul lien). */
   url: string
+  /** Navigation vers la première étape (début du guidage). */
+  firstStepUrl: string
+  /** Destinations du guidage : les étapes, puis le départ. */
+  destinations: LatLng[]
   stops: number
   /** Part de la boucle suivie par le plus court chemin entre les étapes (null = non vérifié). */
   fidelity: number | null
@@ -23,10 +29,24 @@ export interface GoogleLink {
   checking: boolean
 }
 
+/** Guidage étape par étape en cours. */
+export interface GuideView {
+  /** Étape vers laquelle Google Maps guide en ce moment (1 = première ; `total` = retour au départ). */
+  step: number
+  total: number
+  currentUrl: string
+  /** Lien vers l'étape suivante (`null` pendant le retour au départ). */
+  nextUrl: string | null
+}
+
 interface ControlPanelProps {
   ref?: Ref<HTMLElement>
   planner: LoopPlanner
   google: GoogleLink | null
+  guide: GuideView | null
+  onStartGuide: () => void
+  onNextStep: () => void
+  onStopGuide: () => void
   expanded: boolean
   onToggleExpanded: () => void
   onModeChange: (mode: EditMode) => void
@@ -44,10 +64,60 @@ function hintFor(planner: LoopPlanner): string {
   return 'Glissez un point pour le déplacer · touchez la carte pour en ajouter · touchez un point pour le supprimer.'
 }
 
+/** Nom d'une destination du guidage. */
+const stepName = (step: number, total: number) => (step >= total ? 'le départ' : `l’étape ${step}`)
+
+function GuideControls({
+  guide,
+  onNextStep,
+  onStopGuide,
+}: {
+  guide: GuideView
+  onNextStep: () => void
+  onStopGuide: () => void
+}) {
+  const { step, total, nextUrl } = guide
+  const external = { target: '_blank', rel: 'noopener noreferrer' }
+  return (
+    <section className="guide" aria-label="Guidage étape par étape">
+      <p className="guide-status" aria-live="polite">
+        <span>
+          En route vers <strong>{stepName(step, total)}</strong>
+        </span>
+        <span className="guide-count">
+          {step}/{total}
+        </span>
+      </p>
+      {nextUrl ? (
+        <a className="btn btn--primary btn--lg" href={nextUrl} {...external} onClick={onNextStep}>
+          <NavigateIcon />
+          {step + 1 >= total ? 'Retour au départ' : `Étape suivante · ${step + 1}/${total}`}
+        </a>
+      ) : (
+        <button type="button" className="btn btn--primary btn--lg" onClick={onStopGuide}>
+          Terminer la sortie
+        </button>
+      )}
+      <div className="row">
+        <a className="btn btn--ghost grow" href={guide.currentUrl} {...external}>
+          {step >= total ? 'Relancer le retour' : `Relancer l’étape ${step}`}
+        </a>
+        <button type="button" className="btn btn--ghost" onClick={onStopGuide}>
+          Arrêter
+        </button>
+      </div>
+    </section>
+  )
+}
+
 export function ControlPanel({
   ref,
   planner,
   google,
+  guide,
+  onStartGuide,
+  onNextStep,
+  onStopGuide,
   expanded,
   onToggleExpanded,
   onModeChange,
@@ -122,85 +192,116 @@ export function ControlPanel({
           google={google}
         />
 
-        <div className="row">
-          <button
-            type="button"
-            className="btn btn--secondary grow btn-variant"
-            onClick={actions.newVariant}
-            disabled={!start || !hasKey}
-          >
-            <ShuffleIcon />
-            Nouvelle variante
-          </button>
-          <div className="segmented" role="radiogroup" aria-label="Mode d’édition">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === 'auto'}
-              className={mode === 'auto' ? 'is-active' : ''}
-              onClick={() => onModeChange('auto')}
-            >
-              Auto
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === 'manual'}
-              className={mode === 'manual' ? 'is-active' : ''}
-              onClick={() => onModeChange('manual')}
-              disabled={!start || !hasKey}
-            >
-              Ajuster
-            </button>
-          </div>
-        </div>
-
-        <p className={`hint ${mode === 'manual' ? 'hint--edit' : ''}`}>{hintFor(planner)}</p>
-
-        <div className="export">
-          {google?.checking ? (
-            <button type="button" className="btn btn--primary btn--lg" disabled>
-              <span className="spinner" />
-              Vérification du trajet…
-            </button>
-          ) : google ? (
-            <a className="btn btn--primary btn--lg" href={google.url} target="_blank" rel="noopener noreferrer">
-              <ExternalIcon />
-              Ouvrir dans Google Maps
-            </a>
-          ) : (
-            <button type="button" className="btn btn--primary btn--lg" disabled>
-              <ExternalIcon />
-              Ouvrir dans Google Maps
-            </button>
-          )}
+        {/* Pendant le guidage, rien ne doit pouvoir changer la boucle d'un tap accidentel. */}
+        {!guide && (
           <div className="row">
             <button
               type="button"
-              className="btn btn--ghost grow"
-              onClick={onCopyLink}
-              disabled={!google || google.checking}
+              className="btn btn--secondary grow btn-variant"
+              onClick={actions.newVariant}
+              disabled={!start || !hasKey}
             >
-              <CopyIcon />
-              Copier le lien
+              <ShuffleIcon />
+              Nouvelle variante
             </button>
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={onDownloadGpx}
-              disabled={!route || busy}
-              title="Télécharger la trace GPX (montre GPS, Strava…)"
-            >
-              <DownloadIcon />
-              GPX
-            </button>
+            <div className="segmented" role="radiogroup" aria-label="Mode d’édition">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === 'auto'}
+                className={mode === 'auto' ? 'is-active' : ''}
+                onClick={() => onModeChange('auto')}
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === 'manual'}
+                className={mode === 'manual' ? 'is-active' : ''}
+                onClick={() => onModeChange('manual')}
+                disabled={!start || !hasKey}
+              >
+                Ajuster
+              </button>
+            </div>
           </div>
-          {google && (
-            <p className="export-note">
-              {'Google Maps : touchez «\u00a0Continuer\u00a0» à chaque étape.'}
-            </p>
-          )}
-        </div>
+        )}
+
+        {!guide && <p className={`hint ${mode === 'manual' ? 'hint--edit' : ''}`}>{hintFor(planner)}</p>}
+
+        {guide ? (
+          <GuideControls guide={guide} onNextStep={onNextStep} onStopGuide={onStopGuide} />
+        ) : (
+          <div className="export">
+            {google?.checking ? (
+              <button type="button" className="btn btn--primary btn--lg" disabled>
+                <span className="spinner" />
+                Vérification du trajet…
+              </button>
+            ) : google ? (
+              <a
+                className="btn btn--primary btn--lg"
+                href={google.firstStepUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onStartGuide}
+              >
+                <NavigateIcon />
+                Démarrer le guidage
+              </a>
+            ) : (
+              <button type="button" className="btn btn--primary btn--lg" disabled>
+                <NavigateIcon />
+                Démarrer le guidage
+              </button>
+            )}
+            <div className="row">
+              {google && !google.checking ? (
+                <a
+                  className="btn btn--ghost grow"
+                  href={google.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Ouvrir tout le trajet dans Google Maps (aperçu ; sur Android, « Continuer » à chaque étape)"
+                >
+                  <ExternalIcon />
+                  Tout le trajet
+                </a>
+              ) : (
+                <button type="button" className="btn btn--ghost grow" disabled>
+                  <ExternalIcon />
+                  Tout le trajet
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn--ghost btn--square"
+                onClick={onCopyLink}
+                disabled={!google || google.checking}
+                aria-label="Copier le lien du trajet"
+                title="Copier le lien Google Maps de tout le trajet"
+              >
+                <CopyIcon />
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={onDownloadGpx}
+                disabled={!route || busy}
+                title="Télécharger la trace GPX (montre GPS, Strava…)"
+              >
+                <DownloadIcon />
+                GPX
+              </button>
+            </div>
+            {google && (
+              <p className="export-note">
+                {'Google Maps vous guide d’une étape à l’autre. À chaque « Vous êtes arrivé », revenez ici (◀ en haut à gauche) et touchez « Étape suivante ».'}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   )

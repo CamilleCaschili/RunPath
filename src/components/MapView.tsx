@@ -25,6 +25,8 @@ interface MapViewProps {
   waypoints: Waypoint[]
   route: RouteResult | null
   mode: EditMode
+  /** Guidage en cours : ses étapes remplacent les points de passage sur la carte. */
+  guide: { stops: LatLng[]; current: number } | null
   busy: boolean
   darkMap: boolean
   fitRequest: number
@@ -61,6 +63,22 @@ function waypointIcon(n: number, editable: boolean): L.DivIcon {
       iconSize: [size, size],
       iconAnchor: [size / 2, size / 2],
       popupAnchor: [0, -size / 2],
+    })
+    iconCache.set(key, icon)
+  }
+  return icon
+}
+
+function guideIcon(n: number, status: 'done' | 'target' | 'todo'): L.DivIcon {
+  const key = `guide-${n}-${status}`
+  let icon = iconCache.get(key)
+  if (!icon) {
+    const size = status === 'target' ? 34 : 28
+    icon = L.divIcon({
+      className: `wp-marker${status === 'todo' ? '' : ` wp-marker--${status}`}`,
+      html: `<span>${n}</span>`,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
     })
     iconCache.set(key, icon)
   }
@@ -243,7 +261,7 @@ const StartMarker = memo(function StartMarker({
 /* ------------------------------------------------------------------ */
 
 export function MapView(props: MapViewProps) {
-  const { start, waypoints, route, mode, busy, darkMap } = props
+  const { start, waypoints, route, mode, guide, busy, darkMap } = props
   const editable = mode === 'manual'
   const [pending, setPending] = useState<LatLng | null>(null)
   const [drag, setDrag] = useState<{ id: string; pos: LatLng } | null>(null)
@@ -255,6 +273,8 @@ export function MapView(props: MapViewProps) {
       if (start) props.onAddWaypoint(p)
       return
     }
+    // Pendant le guidage, un tap accidentel ne doit pas proposer de changer de départ.
+    if (guide) return
     // Un tap qui ferme la bulle « Partir d'ici » ne doit pas en rouvrir une autre.
     if (Date.now() - popupClosedAt.current < 350) return
     setPending(p)
@@ -325,17 +345,29 @@ export function MapView(props: MapViewProps) {
         />
       )}
 
-      {waypoints.map((w, i) => (
-        <WaypointMarker
-          key={w.id}
-          waypoint={w}
-          index={i}
-          editable={editable}
-          onDrag={onDrag}
-          onDragEnd={onDragEnd}
-          onRemove={props.onRemoveWaypoint}
-        />
-      ))}
+      {guide
+        ? // La dernière destination du guidage est le départ, déjà marqué.
+          guide.stops.slice(0, -1).map((p, i) => (
+            <Marker
+              key={`guide-${i}`}
+              position={p}
+              icon={guideIcon(i + 1, i < guide.current ? 'done' : i === guide.current ? 'target' : 'todo')}
+              interactive={false}
+              keyboard={false}
+              zIndexOffset={i === guide.current ? 600 : 0}
+            />
+          ))
+        : waypoints.map((w, i) => (
+            <WaypointMarker
+              key={w.id}
+              waypoint={w}
+              index={i}
+              editable={editable}
+              onDrag={onDrag}
+              onDragEnd={onDragEnd}
+              onRemove={props.onRemoveWaypoint}
+            />
+          ))}
 
       {start && <StartMarker start={start} editable={editable} onDrag={onDrag} onDragEnd={onDragEnd} />}
 

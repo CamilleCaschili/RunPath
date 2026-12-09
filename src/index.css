@@ -169,6 +169,21 @@ button {
     0 3px 8px rgba(0, 0, 0, 0.55);
 }
 
+/* Guidage : étapes passées estompées, étape visée mise en avant. */
+.wp-marker--done {
+  opacity: 0.45;
+}
+
+.wp-marker--target {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: #fff;
+  font-size: 16px;
+  box-shadow:
+    0 0 0 6px rgba(62, 224, 143, 0.35),
+    0 3px 10px rgba(0, 0, 0, 0.55);
+}
+
 .start-marker {
   background: var(--accent);
   color: var(--accent-ink);
@@ -814,6 +829,38 @@ button {
   text-align: center;
 }
 
+.btn--square {
+  flex: none;
+  width: 48px;
+  padding: 0;
+}
+
+/* Guidage étape par étape */
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid rgba(62, 224, 143, 0.3);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 15px;
+}
+
+.guide-count {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
 /* Messages */
 .banner {
   display: flex;
@@ -860,9 +907,10 @@ button {
   }
 }
 
-/* Écrans étroits (iPhone SE / mini) : on allège la ligne « variante + mode ». */
+/* Écrans étroits (iPhone SE / mini) : on allège les lignes de boutons. */
 @media (max-width: 399px) {
-  .btn-variant svg {
+  .btn-variant svg,
+  .export .row .grow svg {
     display: none;
   }
   .chips {
