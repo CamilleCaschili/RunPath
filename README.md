@@ -9,6 +9,7 @@ Application web mobile-first (React + Vite + TypeScript) qui génère une **bouc
 - **Nouvelle variante** : autre tracé autour du même départ (`seed` différent).
 - **Mode Ajuster** : waypoints numérotés déplaçables, ajout par tap sur la carte, suppression par tap sur un point ; l'itinéraire piéton départ → waypoints → départ est recalculé automatiquement avec la distance réelle.
 - **Guidage Google Maps étape par étape** : « Démarrer le guidage » ouvre la navigation piétonne vers la première étape ; à chaque « Vous êtes arrivé », on revient sur RunPath et « Étape suivante » relance Google Maps vers la suivante, jusqu'au retour au départ. Les étapes sont choisies pour que Google suive vraiment la boucle, et le moins nombreuses possible (voir ci-dessous) ; « trajet vérifié ✓ » le confirme. « Tout le trajet » ouvre aussi toute la boucle dans un seul lien (9 étapes au maximum).
+- **De l'ordi au téléphone** : sur ordinateur, « Envoyer sur mon téléphone » affiche un **QR code**. Scanné avec l'appareil photo du téléphone, il ouvre RunPath avec la même boucle et les mêmes étapes, prête pour le guidage. Si RunPath est installé sur l'écran d'accueil, le bouton **Scanner** (en haut à droite de la carte) lit le QR code avec la caméra, directement dans l'app. Le lien peut aussi être copié et envoyé par message.
 - **Comparatif** distance cible / distance calculée / écart, dénivelé positif, export **GPX**, carte sombre ou claire.
 - La dernière boucle et l'étape en cours du guidage sont conservées : en revenant de Google Maps, tout est restauré sans nouvel appel API, même si Safari a rechargé la page.
 
@@ -20,6 +21,7 @@ Application web mobile-first (React + Vite + TypeScript) qui génère une **bouc
 | Recherche d'adresse | [Nominatim](https://nominatim.org) (OpenStreetMap) | Gratuit, sans clé — 1 requête/s (respecté par l'app) |
 | Fond de carte | Tuiles [OpenStreetMap](https://www.openstreetmap.org) + Leaflet | Gratuit, attribution affichée |
 | Ouverture Google Maps | [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started) | Gratuit, **aucune clé Google** |
+| QR codes | [uqr](https://github.com/unjs/uqr) (création), [jsQR](https://github.com/cozmo/jsQR) (lecture) | Bibliothèques libres, tout se passe dans le navigateur |
 | Hébergement | [Vercel](https://vercel.com) plan Hobby | Gratuit |
 
 Aucune API payante, aucune carte bancaire nécessaire.
@@ -71,6 +73,7 @@ Sur iPhone, ouvrez l'URL Vercel dans Safari → Partager → **Sur l'écran d'ac
 - **La clé ORS est visible** dans le JavaScript publié (toute variable `VITE_*` l'est dans une app 100 % front-end). Utilisez uniquement une clé ORS gratuite : au pire, quelqu'un consommerait votre quota journalier, et vous pouvez la régénérer à tout moment sur account.heigit.org.
 - **Google Maps ne suit pas un tracé** : il relie les étapes par le chemin le plus court. Si une étape est mal placée, il « coupe » par une autre rue. Après chaque boucle, RunPath vérifie donc avec OpenRouteService que le plus court chemin entre les étapes retombe bien sur le tracé, et ajoute une étape au milieu de chaque tronçon manqué. Sur 16 boucles réelles de 3 à 16 km, ça a fait passer le tracé suivi de 78–100 % à 100 %. Comme chaque étape est un arrêt pendant la course, RunPath retire ensuite celles dont Google n'a pas besoin, plusieurs à la fois, et ne garde que des étapes vérifiées : sur 8 boucles réelles, 37 étapes au lieu de 58 (3 à 6 par boucle), toujours 100 % suivies. En tout, 1 à 7 appels ORS de plus, quelques secondes. La vérification se fait avec les données OpenStreetMap : Google peut encore différer là où ses cartes ne connaissent pas un chemin (parc, sentier).
 - **Pourquoi étape par étape** : sur iPhone, Google Maps en mode piéton s'arrête à la première étape d'un itinéraire à plusieurs étapes (« Vous êtes arrivé », sans bouton pour continuer). RunPath ouvre donc une seule destination à la fois (`dir_action=navigate`, depuis la position actuelle). Pour revenir sur RunPath, touchez « ◀ » en haut à gauche de l'écran. Activez le son dans Google Maps (icône haut-parleur) : en mode marche, les consignes sont discrètes. Pendant le guidage, un tap sur la carte ne propose plus de changer de départ et « Nouvelle variante » / « Ajuster » sont masqués ; « Arrêter » les rétablit.
+- **Lien de partage** : tout tient dans l'adresse (`…/#boucle=5;départ;étape1;…`), sans compte ni serveur. Le téléphone recalcule l'itinéraire passant par ces étapes (1 appel ORS) : c'est exactement le trajet que Google Maps suivra. Sur iPhone, un lien ouvert depuis l'appareil photo s'ouvre en général dans Safari, pas dans l'app de l'écran d'accueil (iOS sépare les deux) : d'où le bouton Scanner dans l'app. Le décodeur de QR code (jsQR) n'est chargé qu'à l'ouverture du scanner.
 - **« Tout le trajet »** : l'app Google Maps accepte 9 étapes au maximum (3 dans un navigateur mobile *sans* l'app). Utile pour un aperçu, ou sur Android si Google y propose « Continuer » à chaque étape ; sur iPhone en mode piéton, préférez le guidage étape par étape. Pour un guidage qui suit la trace exactement (avec alerte de sortie de tracé), utilisez le **GPX** sur une montre GPS ou dans une app comme OsmAnd.
 - **Usage raisonnable** : Nominatim et les tuiles OpenStreetMap sont des services communautaires prévus pour un usage modéré (parfait pour un usage perso). Pour un trafic important, passez à un fournisseur de tuiles/géocodage dédié.
 
@@ -89,13 +92,16 @@ Sur iPhone, ouvrez l'URL Vercel dans Safari → Partager → **Sur l'écran d'ac
     │   ├── ControlPanel.tsx  # panneau (bottom sheet mobile / colonne desktop)
     │   ├── StartSection.tsx  # position GPS, recherche, favori
     │   ├── DistanceSection.tsx
-    │   └── StatsCard.tsx     # cible / calculée / écart
+    │   ├── StatsCard.tsx     # cible / calculée / écart
+    │   ├── ShareSheet.tsx    # QR code et liens à copier
+    │   └── QrScanner.tsx     # lecture d'un QR code avec la caméra
     └── lib/
         ├── ors.ts            # client OpenRouteService + erreurs explicites
         ├── nominatim.ts      # géocodage (file d'attente 1 req/s)
         ├── googleMaps.ts     # liens Google Maps : une étape (guidage) ou tout le trajet (9 étapes max.)
         ├── googlePlan.ts     # étapes Google vérifiées avec ORS, superflues retirées
         ├── geo.ts            # distances, sélection des waypoints qui gardent la forme
+        ├── share.ts          # lien de partage d'une boucle (départ + étapes)
         ├── gpx.ts, storage.ts, browser.ts, format.ts
 ```
 

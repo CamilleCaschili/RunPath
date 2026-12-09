@@ -7,11 +7,12 @@ import { DistanceSection } from './DistanceSection'
 import { StatsCard } from './StatsCard'
 import {
   CloseIcon,
-  CopyIcon,
   DownloadIcon,
   ExternalIcon,
   LoopLogo,
   NavigateIcon,
+  PhoneIcon,
+  QrIcon,
   ShuffleIcon,
 } from './icons'
 
@@ -22,6 +23,8 @@ export interface GoogleLink {
   firstStepUrl: string
   /** Destinations du guidage : les étapes, puis le départ. */
   destinations: LatLng[]
+  /** Lien RunPath de la boucle (QR code pour l'ouvrir sur un téléphone). */
+  shareUrl: string
   stops: number
   /** Part de la boucle suivie par le plus court chemin entre les étapes (null = non vérifié). */
   fidelity: number | null
@@ -47,10 +50,12 @@ interface ControlPanelProps {
   onStartGuide: () => void
   onNextStep: () => void
   onStopGuide: () => void
+  /** Écran tactile : on court avec (guidage). Sinon (ordi) : on envoie la boucle sur le téléphone. */
+  touch: boolean
+  onShare: () => void
   expanded: boolean
   onToggleExpanded: () => void
   onModeChange: (mode: EditMode) => void
-  onCopyLink: () => void
   onDownloadGpx: () => void
   getViewbox: () => [number, number, number, number] | undefined
 }
@@ -118,10 +123,11 @@ export function ControlPanel({
   onStartGuide,
   onNextStep,
   onStopGuide,
+  touch,
+  onShare,
   expanded,
   onToggleExpanded,
   onModeChange,
-  onCopyLink,
   onDownloadGpx,
   getViewbox,
 }: ControlPanelProps) {
@@ -239,6 +245,11 @@ export function ControlPanel({
                 <span className="spinner" />
                 Vérification du trajet…
               </button>
+            ) : !touch ? (
+              <button type="button" className="btn btn--primary btn--lg" onClick={onShare} disabled={!google}>
+                <PhoneIcon />
+                Envoyer sur mon téléphone
+              </button>
             ) : google ? (
               <a
                 className="btn btn--primary btn--lg"
@@ -277,12 +288,12 @@ export function ControlPanel({
               <button
                 type="button"
                 className="btn btn--ghost btn--square"
-                onClick={onCopyLink}
+                onClick={onShare}
                 disabled={!google || google.checking}
-                aria-label="Copier le lien du trajet"
-                title="Copier le lien Google Maps de tout le trajet"
+                aria-label="Partager la boucle"
+                title="Partager : QR code pour un téléphone, liens à copier"
               >
-                <CopyIcon />
+                <QrIcon />
               </button>
               <button
                 type="button"
@@ -295,7 +306,12 @@ export function ControlPanel({
                 GPX
               </button>
             </div>
-            {google && (
+            {google && !touch && (
+              <p className="export-note">
+                {'Scannez le QR code avec votre téléphone : la boucle s’y ouvre dans RunPath, prête pour le guidage.'}
+              </p>
+            )}
+            {google && touch && (
               <p className="export-note">
                 {'Google Maps vous guide d’une étape à l’autre. À chaque « Vous êtes arrivé », revenez ici (◀ en haut à gauche) et touchez « Étape suivante ».'}
               </p>

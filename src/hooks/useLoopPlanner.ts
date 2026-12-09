@@ -14,6 +14,7 @@ import { fetchRouteThrough, generateLoop, hasOrsKey, isAbortError, LARGE_DEVIATI
 import { GOOGLE_MAX_WAYPOINTS, GOOGLE_SHAPE_OPTIONS } from '../lib/googleMaps'
 import { planGoogleWaypoints, type RouteThrough } from '../lib/googlePlan'
 import { reverseGeocode } from '../lib/nominatim'
+import { clearShareFromLocation, parseShareUrl, type SharedLoop } from '../lib/share'
 import { getCurrentPosition } from '../lib/browser'
 import * as storage from '../lib/storage'
 
@@ -57,6 +58,8 @@ export function useLoopPlanner() {
   const hasKey = hasOrsKey()
 
   const [initial] = useState(() => ({
+    /** Boucle reçue par lien (QR code scanné avec l'appareil photo, message…). */
+    shared: parseShareUrl(window.location.href),
     session: storage.loadSession(),
     favorite: storage.loadFavorite(),
     targetKm: clamp(storage.loadTargetKm(DEFAULT_KM), MIN_KM, MAX_KM),
@@ -185,7 +188,7 @@ export function useLoopPlanner() {
   /* ---------------- Recalcul via les waypoints (mode manuel) ---------------- */
 
   const recalc = useCallback(
-    async (s: StartPoint, wps: Waypoint[]) => {
+    async (s: StartPoint, wps: Waypoint[], { fit = false } = {}) => {
       const req = begin()
       setError(null)
       setLoading('Recalcul de l’itinéraire…')
@@ -193,6 +196,7 @@ export function useLoopPlanner() {
         const result = await fetchRouteThrough([s, ...wps, s], req.signal)
         if (!req.isCurrent()) return
         setRoute(result)
+        if (fit) setFitRequest((n) => n + 1)
 
         // Recale chaque marqueur sur le chemin réellement emprunté (point « accroché » par ORS),
         // pour que Google Maps reçoive des points situés sur des voies praticables.
@@ -387,19 +391,91 @@ export function useLoopPlanner() {
     [commitWaypoints],
   )
 
+  /* ---------------- Boucle partagée ---------------- */
+
+  /**
+   * Ouvre une boucle reçue d'un autre appareil : mêmes départ et étapes. L'itinéraire passant
+   * par ces étapes est recalculé (1 appel ORS) ; ce sont aussi les étapes du guidage.
+   */
+  const importLoop = useCallback(
+    (shared: SharedLoop) => {
+      const s: StartPoint = { ...shared.start, label: 'Départ partagé' }
+      const km = Math.round(clamp(shared.targetKm, MIN_KM, MAX_KM) * 10) / 10
+      const wps = shared.stops.slice(0, MAX_MANUAL_WAYPOINTS).map(toWaypoint)
+      live.current = { ...live.current, start: s, waypoints: wps, targetKm: km, mode: 'auto' }
+      setStart(s)
+      setTargetKm(km)
+      storage.saveTargetKm(km)
+      setWaypoints(wps)
+      setRoute(null)
+      setModeState('auto')
+      setCenterRequest((n) => n + 1)
+      invalidate()
+      if (hasKey) void recalc(s, wps, { fit: true })
+      void resolveLabel(s)
+    },
+    [hasKey, invalidate, recalc, resolveLabel],
+  )
+
+  /** Lien ou texte d'un QR code : `false` si ce n'est pas une boucle RunPath. */
+  const importLink = useCallback(
+    (text: string) => {
+      const shared = parseShareUrl(text)
+      if (shared) importLoop(shared)
+      return shared !== null
+    },
+    [importLoop],
+  )
+
+  // Lien ouvert dans un onglet RunPath déjà ouvert : seul le fragment change.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (importLink(window.location.href)) clearShareFromLocation()
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [importLink])
+
   /* ---------------- Effets ---------------- */
 
   // Sauvegarde de la dernière boucle (retour depuis Google Maps, rechargement de page…).
+  const pendingSave = useRef<(() => void) | null>(null)
   useEffect(() => {
-    const t = window.setTimeout(() => storage.saveSession(start ? { start, waypoints, route, seed } : null), 400)
+    const save = () => {
+      pendingSave.current = null
+      storage.saveSession(start ? { start, waypoints, route, seed } : null)
+    }
+    pendingSave.current = save
+    const t = window.setTimeout(save, 400)
     return () => window.clearTimeout(t)
   }, [start, waypoints, route, seed])
 
-  // Au premier affichage : boucle automatique autour du favori s'il n'y a pas de session.
+  // Départ vers Google Maps (ou rechargement) juste après un changement : on enregistre tout de
+  // suite, iOS peut suspendre la page avant la fin du délai.
   useEffect(() => {
+    const flush = () => pendingSave.current?.()
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [])
+
+  // Au premier affichage : boucle partagée par lien, sinon boucle automatique autour du favori
+  // s'il n'y a pas de session.
+  useEffect(() => {
+    if (initial.shared) {
+      importLoop(initial.shared)
+      clearShareFromLocation()
+      return
+    }
     const s = live.current.start
     if (s && !initial.session?.route && hasKey) void generate(s, live.current.targetKm, live.current.seed)
-  }, [generate, hasKey, initial])
+  }, [generate, hasKey, importLoop, initial])
 
   useEffect(() => () => void invalidate(), [invalidate])
 
@@ -431,6 +507,7 @@ export function useLoopPlanner() {
       addWaypoint,
       moveWaypoint,
       removeWaypoint,
+      importLink,
       requestFit: () => setFitRequest((n) => n + 1),
       clearError: () => setError(null),
     },

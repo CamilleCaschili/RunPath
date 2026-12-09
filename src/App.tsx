@@ -5,12 +5,15 @@ import { useLoopPlanner } from './hooks/useLoopPlanner'
 import { useGuide } from './hooks/useGuide'
 import { MapView, type Insets } from './components/MapView'
 import { ControlPanel, type GoogleLink, type GuideView } from './components/ControlPanel'
-import { EditIcon, FitIcon, MoonIcon, SunIcon } from './components/icons'
+import { ShareSheet } from './components/ShareSheet'
+import { QrScanner } from './components/QrScanner'
+import { EditIcon, FitIcon, MoonIcon, ScanIcon, SunIcon } from './components/icons'
 import { buildGoogleMapsUrl, buildGoogleStepUrl, googleWaypoints } from './lib/googleMaps'
 import { copyText, isMobileLayout } from './lib/browser'
 import { downloadGpx } from './lib/gpx'
 import { formatMeters } from './lib/format'
 import { loadDarkMap, saveDarkMap } from './lib/storage'
+import { buildShareUrl } from './lib/share'
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(isMobileLayout)
@@ -23,10 +26,25 @@ function useIsMobile() {
   return mobile
 }
 
+/** Écran tactile (téléphone, tablette) : on y court avec le guidage ; sinon on prépare sur l'ordi. */
+function useIsTouch() {
+  const query = '(pointer: coarse)'
+  const [touch, setTouch] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const onChange = () => setTouch(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return touch
+}
+
 export default function App() {
   const planner = useLoopPlanner()
-  const { start, waypoints, route, googlePlan, checkingGoogle, mode, loading, actions } = planner
+  const { start, waypoints, route, googlePlan, checkingGoogle, mode, loading, targetKm, actions } = planner
   const guide = useGuide(route)
+  const touch = useIsTouch()
+  const [overlay, setOverlay] = useState<'share' | 'scan' | null>(null)
 
   const [darkMap, setDarkMap] = useState(loadDarkMap)
   const [expanded, setExpanded] = useState(true)
@@ -48,8 +66,9 @@ export default function App() {
       checking: checkingGoogle,
       // Guidage étape par étape : les étapes, puis le retour au départ.
       destinations: [...points, start],
+      shareUrl: buildShareUrl(window.location.href, { targetKm, start, stops: points }),
     }
-  }, [start, waypoints, route, googlePlan, checkingGoogle])
+  }, [start, waypoints, route, googlePlan, checkingGoogle, targetKm])
 
   const guideView = useMemo<GuideView | null>(() => {
     const g = guide.guide
@@ -100,11 +119,24 @@ export default function App() {
     if (route) actions.requestFit()
   }
 
-  const onCopyLink = async () => {
-    if (!google || google.checking) return
-    const ok = await copyText(google.url)
-    setToast(ok ? 'Lien Google Maps copié ✓' : 'Copie impossible : appui long sur «\u00a0Tout le trajet\u00a0».')
-  }
+  const copy = useCallback(async (text: string, done: string) => {
+    const ok = await copyText(text)
+    setToast(ok ? done : 'Copie impossible depuis ce navigateur.')
+  }, [])
+
+  const closeOverlay = useCallback(() => setOverlay(null), [])
+
+  const onScanResult = useCallback(
+    (text: string) => {
+      const ok = actions.importLink(text)
+      if (ok) {
+        setOverlay(null)
+        setToast('Boucle reçue ✓')
+      }
+      return ok
+    },
+    [actions],
+  )
 
   const onStartGuide = () => {
     if (!google) return
@@ -169,6 +201,17 @@ export default function App() {
         >
           {darkMap ? <SunIcon /> : <MoonIcon />}
         </button>
+        {touch && !guide.guide && (
+          <button
+            type="button"
+            className="map-tool"
+            onClick={() => setOverlay('scan')}
+            aria-label="Scanner une boucle (QR code)"
+            title="Scanner le QR code d’une boucle préparée sur l’ordinateur"
+          >
+            <ScanIcon />
+          </button>
+        )}
         {route && (
           <button
             type="button"
@@ -193,10 +236,16 @@ export default function App() {
         expanded={expanded || !isMobile}
         onToggleExpanded={() => setExpanded((e) => !e)}
         onModeChange={onModeChange}
-        onCopyLink={onCopyLink}
+        touch={touch}
+        onShare={() => setOverlay('share')}
         onDownloadGpx={onDownloadGpx}
         getViewbox={getViewbox}
       />
+
+      {overlay === 'share' && google && (
+        <ShareSheet url={google.shareUrl} googleUrl={google.url} onCopy={copy} onClose={closeOverlay} />
+      )}
+      {overlay === 'scan' && <QrScanner onResult={onScanResult} onClose={closeOverlay} />}
 
       {toast && (
         <div className="toast" role="status">
