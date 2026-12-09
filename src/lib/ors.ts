@@ -208,11 +208,11 @@ export function fetchRoundTrip(start: LatLng, lengthM: number, seed: number, sig
 }
 
 /** Itinéraire piéton passant par les points donnés, dans l'ordre (boucle fermée si le dernier = le premier). */
-export function fetchRouteThrough(points: LatLng[], signal?: AbortSignal) {
+export function fetchRouteThrough(points: LatLng[], signal?: AbortSignal, { elevation = true } = {}) {
   return postDirections(
     {
       coordinates: points.map(toLngLat),
-      elevation: true,
+      elevation,
       instructions: false,
     },
     signal,

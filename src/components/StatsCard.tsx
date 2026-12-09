@@ -1,4 +1,5 @@
 import type { RouteResult } from '../types'
+import type { GoogleLink } from './ControlPanel'
 import { deltaTone, formatDelta, formatElevation, formatMeters, formatTargetKm } from '../lib/format'
 
 interface StatsCardProps {
@@ -7,11 +8,19 @@ interface StatsCardProps {
   busy: boolean
   compact: boolean
   waypointCount: number
-  googleStops: number | null
-  googleSimplified: boolean
+  google: GoogleLink | null
 }
 
-export function StatsCard({ targetKm, route, busy, compact, waypointCount, googleStops, googleSimplified }: StatsCardProps) {
+function googleSummary(google: GoogleLink): string {
+  if (google.checking) return 'Google Maps : vérification du trajet…'
+  const stops = `Google Maps : ${google.stops} étape${google.stops > 1 ? 's' : ''}`
+  if (google.fidelity === null) return stops
+  // Mesuré avec OpenRouteService : plus court chemin entre les étapes vs boucle affichée.
+  if (google.fidelity >= 0.99) return `${stops} · trajet vérifié ✓`
+  return `${stops} · ${Math.floor(google.fidelity * 100)} % du tracé suivi`
+}
+
+export function StatsCard({ targetKm, route, busy, compact, waypointCount, google }: StatsCardProps) {
   const ratio = route ? route.distance / (targetKm * 1000) - 1 : null
   const tone = ratio === null ? 'none' : deltaTone(ratio)
 
@@ -27,10 +36,11 @@ export function StatsCard({ targetKm, route, busy, compact, waypointCount, googl
 
   const meta = [
     route?.ascent != null ? `D+ ${formatElevation(route.ascent)}` : null,
-    waypointCount ? `${waypointCount} point${waypointCount > 1 ? 's' : ''} de passage` : null,
-    googleStops !== null
-      ? `Google Maps : ${googleStops} étape${googleStops > 1 ? 's' : ''}${googleSimplified ? ' (forme simplifiée)' : ''}`
+    // En mode auto, les points de passage sont les étapes Google : inutile de les compter deux fois.
+    waypointCount && waypointCount !== google?.stops
+      ? `${waypointCount} point${waypointCount > 1 ? 's' : ''} de passage`
       : null,
+    google ? googleSummary(google) : null,
   ].filter(Boolean)
 
   return (

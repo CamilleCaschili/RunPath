@@ -55,6 +55,22 @@ export function resample(coords: LatLng[], segments: number): { points: LatLng[]
   return { points, dist }
 }
 
+/** Point situé à l'abscisse `d` (m) le long de la polyligne (`cum` = distances cumulées). */
+export function pointAtDistance(coords: LatLng[], cum: number[], d: number): LatLng {
+  if (d <= 0) return coords[0]
+  const last = coords.length - 1
+  if (d >= cum[last]) return coords[last]
+  let lo = 0
+  let hi = last
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (cum[mid] <= d) lo = mid
+    else hi = mid
+  }
+  const segLen = cum[hi] - cum[lo]
+  return lerp(coords[lo], coords[hi], segLen > 0 ? (d - cum[lo]) / segLen : 0)
+}
+
 /** Nombre de waypoints intermédiaires (4 à 7) selon la distance de la boucle. */
 export function waypointCountForDistance(km: number): number {
   return clamp(Math.round(3 + km * 0.4), 4, 7)
@@ -78,14 +94,25 @@ interface ShapeOptions {
  * Google Maps de « couper » la boucle. Des contraintes d'espacement (en distance le long du
  * tracé) garantissent des points bien répartis.
  */
-export function selectShapePoints(
+export function selectShapePoints(coords: LatLng[], count: number, options: ShapeOptions = {}): LatLng[] {
+  const shape = shapeIndices(coords, count, options)
+  return shape ? shape.indices.map((i) => shape.points[i]) : []
+}
+
+/** Comme `selectShapePoints`, mais renvoie l'abscisse (m, le long du tracé) de chaque point. */
+export function selectShapeDistances(coords: LatLng[], count: number, options: ShapeOptions = {}): number[] {
+  const shape = shapeIndices(coords, count, options)
+  return shape ? shape.indices.map((i) => shape.dist[i]) : []
+}
+
+function shapeIndices(
   coords: LatLng[],
   count: number,
-  { minRatio = 0.4, maxRatio = 1.8 }: ShapeOptions = {},
-): LatLng[] {
-  if (count <= 0 || coords.length < 2) return []
+  { minRatio = 0.4, maxRatio = 1.8 }: ShapeOptions,
+): { points: LatLng[]; dist: number[]; indices: number[] } | null {
+  if (count <= 0 || coords.length < 2) return null
   const total = pathLength(coords)
-  if (total < 1) return []
+  if (total < 1) return null
 
   const segments = clamp(Math.ceil(total / 15), 40, 240)
   const { points, dist } = resample(coords, segments)
@@ -133,7 +160,8 @@ export function selectShapePoints(
 
   if (bestK < 0) {
     // Ne devrait pas arriver (la répartition uniforme est toujours admissible) : repli simple.
-    return Array.from({ length: count }, (_, i) => points[Math.round(((i + 1) * last) / (count + 1))])
+    const indices = Array.from({ length: count }, (_, i) => Math.round(((i + 1) * last) / (count + 1)))
+    return { points, dist, indices }
   }
 
   const indices: number[] = []
@@ -142,7 +170,7 @@ export function selectShapePoints(
     indices.push(k)
     k = parents[i - 1][k]
   }
-  return indices.reverse().map((i) => points[i])
+  return { points, dist, indices: indices.reverse() }
 }
 
 /**

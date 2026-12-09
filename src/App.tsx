@@ -24,7 +24,7 @@ function useIsMobile() {
 
 export default function App() {
   const planner = useLoopPlanner()
-  const { start, waypoints, route, mode, loading, actions } = planner
+  const { start, waypoints, route, googlePlan, checkingGoogle, mode, loading, actions } = planner
 
   const [darkMap, setDarkMap] = useState(loadDarkMap)
   const [expanded, setExpanded] = useState(true)
@@ -33,12 +33,18 @@ export default function App() {
   const panelRef = useRef<HTMLElement>(null)
   const mapRef = useRef<L.Map | null>(null)
 
-  /* Lien Google Maps (≤ 8 waypoints, forme de la boucle conservée) */
+  /* Lien Google Maps : étapes vérifiées si disponibles, sinon repli immédiat (≤ 9 étapes) */
   const google = useMemo<GoogleLink | null>(() => {
     if (!start || waypoints.length === 0) return null
-    const g = googleWaypoints(start, waypoints, route?.coords ?? null)
-    return { url: buildGoogleMapsUrl(start, g.points), stops: g.points.length, simplified: g.simplified }
-  }, [start, waypoints, route])
+    const plan = googlePlan && googlePlan.route === route ? googlePlan : null
+    const points = plan ? plan.points : googleWaypoints(start, waypoints, route?.coords ?? null)
+    return {
+      url: buildGoogleMapsUrl(start, points),
+      stops: points.length,
+      fidelity: plan ? plan.fidelity : null,
+      checking: checkingGoogle,
+    }
+  }, [start, waypoints, route, googlePlan, checkingGoogle])
 
   // Sur mobile, on replie le panneau dès qu'une boucle est prête pour dégager la carte.
   useEffect(() => {
@@ -78,7 +84,7 @@ export default function App() {
   }
 
   const onCopyLink = async () => {
-    if (!google) return
+    if (!google || google.checking) return
     const ok = await copyText(google.url)
     setToast(ok ? 'Lien Google Maps copié ✓' : 'Copie impossible : appui long sur «\u00a0Ouvrir dans Google Maps\u00a0».')
   }

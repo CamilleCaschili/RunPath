@@ -17,7 +17,10 @@ import {
 export interface GoogleLink {
   url: string
   stops: number
-  simplified: boolean
+  /** Part de la boucle suivie par le plus court chemin entre les étapes (null = non vérifié). */
+  fidelity: number | null
+  /** Vérification des étapes en cours : le lien va encore changer. */
+  checking: boolean
 }
 
 interface ControlPanelProps {
@@ -116,8 +119,7 @@ export function ControlPanel({
           route={route}
           busy={busy}
           waypointCount={planner.waypoints.length}
-          googleStops={google?.stops ?? null}
-          googleSimplified={google?.simplified ?? false}
+          google={google}
         />
 
         <div className="row">
@@ -156,7 +158,12 @@ export function ControlPanel({
         <p className={`hint ${mode === 'manual' ? 'hint--edit' : ''}`}>{hintFor(planner)}</p>
 
         <div className="export">
-          {google ? (
+          {google?.checking ? (
+            <button type="button" className="btn btn--primary btn--lg" disabled>
+              <span className="spinner" />
+              Vérification du trajet…
+            </button>
+          ) : google ? (
             <a className="btn btn--primary btn--lg" href={google.url} target="_blank" rel="noopener noreferrer">
               <ExternalIcon />
               Ouvrir dans Google Maps
@@ -168,7 +175,12 @@ export function ControlPanel({
             </button>
           )}
           <div className="row">
-            <button type="button" className="btn btn--ghost grow" onClick={onCopyLink} disabled={!google}>
+            <button
+              type="button"
+              className="btn btn--ghost grow"
+              onClick={onCopyLink}
+              disabled={!google || google.checking}
+            >
               <CopyIcon />
               Copier le lien
             </button>
@@ -183,6 +195,11 @@ export function ControlPanel({
               GPX
             </button>
           </div>
+          {google && (
+            <p className="export-note">
+              {'Google Maps : touchez «\u00a0Continuer\u00a0» à chaque étape.'}
+            </p>
+          )}
         </div>
       </div>
     </aside>

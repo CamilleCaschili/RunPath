@@ -8,7 +8,7 @@ Application web mobile-first (React + Vite + TypeScript) qui génère une **bouc
 - **Distance cible** : boutons rapides 2 / 3 / 4 / 5 / 6 / 10 km ou valeur libre (0,5 à 42 km). La distance demandée à OpenRouteService est recalibrée automatiquement (≤ 4 appels) pour coller à la cible, et les tracés aberrants (détour de plusieurs km) sont écartés.
 - **Nouvelle variante** : autre tracé autour du même départ (`seed` différent).
 - **Mode Ajuster** : waypoints numérotés déplaçables, ajout par tap sur la carte, suppression par tap sur un point ; l'itinéraire piéton départ → waypoints → départ est recalculé automatiquement avec la distance réelle.
-- **Google Maps** : lien `maps/dir/?api=1…&travelmode=walking` limité à **8 waypoints**. Au-delà, l'app choisit 8 points *sur le tracé* qui en conservent la forme (sommets des virages, bouts des allers-retours).
+- **Google Maps** : lien `maps/dir/?api=1…&travelmode=walking` avec **9 étapes au maximum**, choisies pour que Google suive vraiment la boucle (voir ci-dessous). L'indication « trajet vérifié ✓ » confirme le choix des étapes.
 - **Comparatif** distance cible / distance calculée / écart, dénivelé positif, export **GPX**, carte sombre ou claire.
 - La dernière boucle est conservée : en revenant de Google Maps, tout est restauré sans nouvel appel API.
 
@@ -69,7 +69,9 @@ Sur iPhone, ouvrez l'URL Vercel dans Safari → Partager → **Sur l'écran d'ac
 
 - **Nouvelle adresse de l'API** : depuis le 24/11/2026, OpenRouteService est servi par `api.heigit.org/openrouteservice/…`. L'ancien domaine `api.openrouteservice.org` répond « 410 Gone », ce qui apparaît dans le navigateur comme « Impossible de joindre OpenRouteService ». Les clés existantes fonctionnent sur la nouvelle adresse.
 - **La clé ORS est visible** dans le JavaScript publié (toute variable `VITE_*` l'est dans une app 100 % front-end). Utilisez uniquement une clé ORS gratuite : au pire, quelqu'un consommerait votre quota journalier, et vous pouvez la régénérer à tout moment sur account.heigit.org.
-- **Google Maps** : l'app Google Maps accepte jusqu'à 9 étapes (RunPath en envoie 8 au maximum). Dans un navigateur mobile *sans* l'app installée, Google n'affiche que 3 étapes : installez l'app Google Maps sur iPhone pour retrouver la boucle complète. Google recalcule son propre itinéraire entre les étapes : la distance peut légèrement différer.
+- **Google Maps ne suit pas un tracé** : il relie les étapes par le chemin le plus court. Si une étape est mal placée, il « coupe » par une autre rue. Après chaque boucle, RunPath vérifie donc avec OpenRouteService que le plus court chemin entre les étapes retombe bien sur le tracé, et ajoute une étape au milieu de chaque tronçon manqué (1 à 3 appels ORS de plus, moins d'une seconde). Sur 16 boucles réelles de 3 à 16 km, ça a fait passer le tracé suivi de 78–100 % à 100 %. La vérification se fait avec les données OpenStreetMap : Google peut encore différer là où ses cartes ne connaissent pas un chemin (parc, sentier).
+- **Dans l'app Google Maps** : chaque étape est un arrêt. Touchez « Continuer » pour repartir vers la suivante. Si vous en manquez une, Google voudra vous y ramener : retirez-la de la liste des arrêts. Activez le son (icône haut-parleur) : en mode marche, les consignes sont discrètes.
+- **Limites Google** : l'app accepte 9 étapes au maximum. Dans un navigateur mobile *sans* l'app installée, Google n'en affiche que 3 : installez l'app Google Maps. Pour un guidage qui suit la trace exactement (avec alerte de sortie de tracé), utilisez le **GPX** sur une montre GPS ou dans une app comme OsmAnd.
 - **Usage raisonnable** : Nominatim et les tuiles OpenStreetMap sont des services communautaires prévus pour un usage modéré (parfait pour un usage perso). Pour un trafic important, passez à un fournisseur de tuiles/géocodage dédié.
 
 ## Structure
@@ -90,7 +92,8 @@ Sur iPhone, ouvrez l'URL Vercel dans Safari → Partager → **Sur l'écran d'ac
     └── lib/
         ├── ors.ts            # client OpenRouteService + erreurs explicites
         ├── nominatim.ts      # géocodage (file d'attente 1 req/s)
-        ├── googleMaps.ts     # lien Google Maps + réduction à 8 waypoints
+        ├── googleMaps.ts     # lien Google Maps (9 étapes max.)
+        ├── googlePlan.ts     # choix des étapes Google vérifié avec ORS (comparaison de tracés)
         ├── geo.ts            # distances, sélection des waypoints qui gardent la forme
         ├── gpx.ts, storage.ts, browser.ts, format.ts
 ```

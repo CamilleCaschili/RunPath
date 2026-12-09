@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { EditMode, LatLng, RouteResult, StartPoint, Waypoint } from '../types'
-import { bestInsertionIndex, clamp, haversine, samePoint, selectShapePoints, waypointCountForDistance } from '../lib/geo'
+import {
+  bestInsertionIndex,
+  clamp,
+  cumulativeDistances,
+  haversine,
+  pointAtDistance,
+  samePoint,
+  selectShapeDistances,
+  waypointCountForDistance,
+} from '../lib/geo'
 import { fetchRouteThrough, generateLoop, hasOrsKey, isAbortError, LARGE_DEVIATION, SEED_RANGE } from '../lib/ors'
+import { GOOGLE_MAX_WAYPOINTS, GOOGLE_SHAPE_OPTIONS } from '../lib/googleMaps'
+import { planGoogleWaypoints, type RouteThrough } from '../lib/googlePlan'
 import { reverseGeocode } from '../lib/nominatim'
 import { getCurrentPosition } from '../lib/browser'
 import * as storage from '../lib/storage'
@@ -12,11 +23,24 @@ export const DEFAULT_KM = 5
 export const MAX_MANUAL_WAYPOINTS = 25
 /** Délai avant recalcul après une modification (regroupe les éditions rapides, ménage le quota ORS). */
 const RECALC_DELAY_MS = 400
+/** Au-delà, on abandonne la vérification des étapes Google (lien de repli, jamais bloqué). */
+const GOOGLE_CHECK_TIMEOUT_MS = 15_000
 
 let uid = 0
 const newId = () => `wp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${++uid}`
 const toWaypoint = (p: LatLng): Waypoint => ({ id: newId(), lat: p.lat, lng: p.lng })
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : 'Erreur inattendue.')
+const routeThrough: RouteThrough = async (points, signal) =>
+  (await fetchRouteThrough(points, signal, { elevation: false })).coords
+
+/** Étapes transmises à Google Maps pour une boucle donnée. */
+export interface GooglePlanState {
+  /** Boucle pour laquelle ces étapes ont été choisies (comparée par identité). */
+  route: RouteResult
+  points: LatLng[]
+  /** Part de la boucle suivie par le plus court chemin entre les étapes (null = non vérifié). */
+  fidelity: number | null
+}
 
 interface StartOptions {
   /** Libellé affiché (sinon un libellé provisoire, remplacé par l'adresse via Nominatim). */
@@ -51,6 +75,8 @@ export function useLoopPlanner() {
   /** Incrémenté quand la carte doit cadrer la boucle / centrer le départ. */
   const [fitRequest, setFitRequest] = useState(initial.session?.route ? 1 : 0)
   const [centerRequest, setCenterRequest] = useState(0)
+  const [googlePlan, setGooglePlan] = useState<GooglePlanState | null>(null)
+  const [checkingGoogle, setCheckingGoogle] = useState(false)
 
   // Valeurs courantes accessibles depuis les callbacks (évite les closures périmées pendant les drags).
   const live = useRef({ start, waypoints, targetKm, seed, mode })
@@ -67,6 +93,7 @@ export function useLoopPlanner() {
     window.clearTimeout(timer.current)
     request.current.ctrl?.abort()
     request.current = { id: request.current.id + 1, ctrl: null }
+    setCheckingGoogle(false)
     return request.current.id
   }, [])
 
@@ -76,6 +103,42 @@ export function useLoopPlanner() {
     request.current.ctrl = ctrl
     return { signal: ctrl.signal, isCurrent: () => request.current.id === id }
   }, [invalidate])
+
+  type Request = ReturnType<typeof begin>
+
+  /* ---------------- Étapes Google Maps vérifiées ---------------- */
+
+  /**
+   * Choisit les étapes Google Maps de `result` et vérifie avec ORS que le plus court chemin
+   * entre elles suit la boucle (voir googlePlan.ts). En mode auto, ces étapes deviennent les
+   * points de passage affichés (et éditables avec « Ajuster »).
+   */
+  const verifyGoogle = useCallback(
+    async (req: Request, result: RouteResult, initialDists: number[], adoptAsWaypoints: boolean) => {
+      const ctrl = new AbortController()
+      const abort = () => ctrl.abort()
+      req.signal.addEventListener('abort', abort)
+      const timeout = window.setTimeout(abort, GOOGLE_CHECK_TIMEOUT_MS)
+      setCheckingGoogle(true)
+      try {
+        const plan = await planGoogleWaypoints(result.coords, initialDists, routeThrough, { signal: ctrl.signal })
+        if (!req.isCurrent()) return
+        if (adoptAsWaypoints) {
+          const pts = plan.points.map(toWaypoint)
+          live.current.waypoints = pts
+          setWaypoints(pts)
+        }
+        setGooglePlan({ route: result, points: plan.points, fidelity: plan.fidelity })
+      } catch {
+        // Annulation (nouvelle boucle) ou délai dépassé : le lien de repli reste utilisable.
+      } finally {
+        window.clearTimeout(timeout)
+        req.signal.removeEventListener('abort', abort)
+        if (req.isCurrent()) setCheckingGoogle(false)
+      }
+    },
+    [],
+  )
 
   /* ---------------- Génération automatique ---------------- */
 
@@ -90,7 +153,9 @@ export function useLoopPlanner() {
           if (attempt > 1 && req.isCurrent()) setLoading(`Ajustement de la distance… (${attempt}/${max})`)
         })
         if (!req.isCurrent()) return
-        const pts = selectShapePoints(result.coords, waypointCountForDistance(km)).map(toWaypoint)
+        const dists = selectShapeDistances(result.coords, waypointCountForDistance(km))
+        const cum = cumulativeDistances(result.coords)
+        const pts = dists.map((d) => toWaypoint(pointAtDistance(result.coords, cum, d)))
         live.current.waypoints = pts
         if (usedSeed !== live.current.seed) {
           live.current.seed = usedSeed
@@ -104,6 +169,9 @@ export function useLoopPlanner() {
             'La boucle obtenue s’écarte fortement de la distance cible. Essayez «\u00a0Nouvelle variante\u00a0» ou déplacez légèrement le départ.',
           )
         }
+        // La boucle s'affiche tout de suite ; les étapes Google sont vérifiées ensuite.
+        setLoading(null)
+        await verifyGoogle(req, result, dists, true)
       } catch (e) {
         if (!req.isCurrent() || isAbortError(e)) return
         setError(errorMessage(e))
@@ -111,7 +179,7 @@ export function useLoopPlanner() {
         if (req.isCurrent()) setLoading(null)
       }
     },
-    [begin, hasKey],
+    [begin, hasKey, verifyGoogle],
   )
 
   /* ---------------- Recalcul via les waypoints (mode manuel) ---------------- */
@@ -144,6 +212,17 @@ export function useLoopPlanner() {
             setWaypoints(snapped)
           }
         }
+
+        // ≤ 9 points : Google reçoit exactement les points qui ont servi au calcul (suivi garanti
+        // côté ORS). Au-delà, il faut choisir 9 étapes et vérifier qu'elles suffisent.
+        const finalWps = live.current.waypoints
+        if (finalWps.length <= GOOGLE_MAX_WAYPOINTS) {
+          setGooglePlan({ route: result, points: finalWps, fidelity: 1 })
+        } else {
+          setLoading(null)
+          const dists = selectShapeDistances(result.coords, GOOGLE_MAX_WAYPOINTS, GOOGLE_SHAPE_OPTIONS)
+          await verifyGoogle(req, result, dists, false)
+        }
       } catch (e) {
         if (!req.isCurrent() || isAbortError(e)) return
         setError(errorMessage(e))
@@ -151,7 +230,7 @@ export function useLoopPlanner() {
         if (req.isCurrent()) setLoading(null)
       }
     },
-    [begin],
+    [begin, verifyGoogle],
   )
 
   const scheduleRecalc = useCallback(
@@ -331,6 +410,8 @@ export function useLoopPlanner() {
     targetKm,
     waypoints,
     route,
+    googlePlan,
+    checkingGoogle,
     mode,
     loading,
     locating,

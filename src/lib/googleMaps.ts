@@ -5,33 +5,32 @@ import { reduceWaypoints, selectShapePoints } from './geo'
  * Google Maps URLs (gratuit, sans clé API) :
  * https://developers.google.com/maps/documentation/urls/get-started#directions-action
  *
- * L'app Google Maps accepte jusqu'à 9 waypoints ; on se limite à 8 pour garder une marge
- * (URL courte, ouverture fiable sur iPhone). NB : dans un navigateur mobile *sans* l'app,
+ * L'app Google Maps accepte jusqu'à 9 waypoints. NB : dans un navigateur mobile *sans* l'app,
  * Google n'affiche que les 3 premiers waypoints.
+ *
+ * Le choix des étapes vérifiées (qui forcent Google à suivre la boucle) est fait dans
+ * `googlePlan.ts` ; `googleWaypoints` n'est qu'un repli immédiat, sans appel réseau.
  */
-export const GOOGLE_MAX_WAYPOINTS = 8
+export const GOOGLE_MAX_WAYPOINTS = 9
+
+/** Répartition plus souple que pour l'affichage : on privilégie la forme de la boucle. */
+export const GOOGLE_SHAPE_OPTIONS = { minRatio: 0.25, maxRatio: 2.5 }
 
 const fmt = (p: LatLng) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`
 
-export interface GoogleWaypoints {
-  points: LatLng[]
-  /** true si la boucle a dû être simplifiée pour respecter la limite de Google. */
-  simplified: boolean
-}
-
 /**
- * Waypoints à transmettre à Google Maps.
- * - ≤ 8 waypoints : on les envoie tels quels (ce sont exactement ceux utilisés par ORS).
- * - au-delà : on choisit 8 points *sur le tracé calculé* qui en conservent la forme
+ * Étapes de repli (sans vérification) :
+ * - ≤ 9 waypoints : on les envoie tels quels (ce sont exactement ceux utilisés par ORS) ;
+ * - au-delà : 9 points *sur le tracé calculé* qui en conservent la forme
  *   (sommets des virages, bouts des allers-retours), plutôt que de tronquer la liste.
  */
-export function googleWaypoints(start: LatLng, waypoints: LatLng[], routeCoords: LatLng[] | null): GoogleWaypoints {
-  if (waypoints.length <= GOOGLE_MAX_WAYPOINTS) return { points: waypoints, simplified: false }
+export function googleWaypoints(start: LatLng, waypoints: LatLng[], routeCoords: LatLng[] | null): LatLng[] {
+  if (waypoints.length <= GOOGLE_MAX_WAYPOINTS) return waypoints
   if (routeCoords && routeCoords.length > 2) {
-    const points = selectShapePoints(routeCoords, GOOGLE_MAX_WAYPOINTS, { minRatio: 0.25, maxRatio: 2.5 })
-    if (points.length === GOOGLE_MAX_WAYPOINTS) return { points, simplified: true }
+    const points = selectShapePoints(routeCoords, GOOGLE_MAX_WAYPOINTS, GOOGLE_SHAPE_OPTIONS)
+    if (points.length === GOOGLE_MAX_WAYPOINTS) return points
   }
-  return { points: reduceWaypoints(start, waypoints, GOOGLE_MAX_WAYPOINTS), simplified: true }
+  return reduceWaypoints(start, waypoints, GOOGLE_MAX_WAYPOINTS)
 }
 
 /** Lien d'itinéraire piéton en boucle : départ → waypoints → départ. */
